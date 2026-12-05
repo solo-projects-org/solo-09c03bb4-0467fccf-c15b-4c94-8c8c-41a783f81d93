@@ -7,6 +7,19 @@
     入库时间（UTC）：{{ version.created_at }} ｜ 来源文件：{{ version.source_filename }} ｜
     卷号数：{{ version.volume_count }} ｜ 内容指纹：<span class="mono">{{ version.content_sha256 }}</span>
   </p>
+
+  {% if version.volume_count <= max_registry_size %}
+  <p>
+    <a class="plan-link" href="{{ url_for('main.plan_trial', version_id=version.id) }}">
+      → 抽检方案试算（等概率不放回抽样，支持 ≤ {{ max_registry_size }} 卷）
+    </a>
+  </p>
+  {% else %}
+  <p class="flash flash-error">
+    本版共 {{ version.volume_count }} 卷，超过试算支持上限 {{ max_registry_size }} 卷，暂不支持方案试算。
+  </p>
+  {% endif %}
+
   <ol class="volume-list">
     {% for v in volumes %}
       <li class="mono">{{ v }}</li>
@@ -15,4 +28,36 @@
   <p><a href="{{ url_for('main.index') }}">← 返回首页</a> ｜
      <a href="{{ url_for('main.verify') }}">前往核验</a></p>
 </section>
+
+{% if plans %}
+<section class="card">
+  <h2>本版已采用的抽检方案（{{ plans|length }} 个）</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>方案编号</th><th>采用时间（UTC）</th><th>D₀</th><th>D₁</th>
+        <th>α 上限</th><th>β 上限</th><th>名额 n</th><th>容许数 c</th>
+        <th>实际误拒</th><th>实际误收</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for p in plans %}
+      <tr>
+        <td>#{{ p.id }}</td>
+        <td>{{ p.created_at }}</td>
+        <td>{{ p.d0 }}</td>
+        <td>{{ p.d1 }}</td>
+        <td>{{ p.alpha_limit|pct }}</td>
+        <td>{{ p.beta_limit|pct }}</td>
+        <td><b>{{ p.sample_size }}</b></td>
+        <td><b>{{ p.accept_number }}</b></td>
+        <td>{{ p.alpha_actual|pct }}</td>
+        <td>{{ p.beta_actual|pct }}</td>
+        <td><a href="{{ url_for('main.verify', plan_id=p.id) }}">按此方案核验</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 {% endblock %}

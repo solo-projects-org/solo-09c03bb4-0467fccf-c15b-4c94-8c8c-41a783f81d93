@@ -20,8 +20,13 @@ def create_app(db_path: str | None = None) -> Flask:
     directory = os.path.dirname(os.path.abspath(app.config["DB_PATH"]))
     os.makedirs(directory, exist_ok=True)
 
-    with db.get_db(app.config["DB_PATH"]) as conn:
+    # 注意：sqlite3 连接的上下文管理器只管理事务、不会关闭连接，
+    # 必须显式 close，否则多进程（gunicorn 多 worker）下建库可能不刷盘。
+    conn = db.get_db(app.config["DB_PATH"])
+    try:
         db.init_db(conn)
+    finally:
+        conn.close()
 
     from .routes import bp
     app.register_blueprint(bp)
@@ -29,5 +34,10 @@ def create_app(db_path: str | None = None) -> Flask:
     @app.template_filter("yesno")
     def yesno(value: bool) -> str:
         return "是" if value else "否"
+
+    @app.template_filter("pct")
+    def pct(value: float) -> str:
+        """概率转百分比文本，保留四位小数（如 0.0950 -> 9.5000%）。"""
+        return f"{float(value) * 100:.4f}%"
 
     return app

@@ -61,4 +61,11 @@ input, select { padding: .45rem; border: 1px solid #bcccdc; border-radius: 6px; 
 .volume-list { columns: 3; padding-left: 1.4rem; }
 .volume-list.compact { columns: 4; font-size: .9rem; }
 .volume-list li { break-inside: avoid; }
+.plan-form { display: grid; gap: .9rem; max-width: 520px; }
+.plan-form label { display: grid; gap: .3rem; font-weight: 600; }
+.plan-link { font-weight: 700; color: #1d4e85; }
+.plan-result { max-width: 760px; }
+.plan-result th { width: 46%; background: #f7fafc; }
+.plan-result tr.highlight td, .plan-result tr.highlight th { background: #eef6ff; font-size: 1.05rem; }
+.adopt-form { margin-top: 1rem; }
 @media (max-width: 800px) { .volume-list, .volume-list.compact { columns: 1; } }

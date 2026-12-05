@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}第 {{ version.id }} 版底册 · 抽检方案试算{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>抽检方案试算（第 {{ version.id }} 版底册，共 {{ version.volume_count }} 卷）</h2>
+  <p class="hint">
+    等概率<b>不放回</b>抽样（超几何分布）。填写合格档与不合格档的整册缺页卷数
+    （不合格档须高于合格档），以及误拒、误收概率上限（可填 0.05 或 5%）。
+    系统取同时满足两项上限的<b>最小名额</b>，名额相同时取<b>最小容许数</b>，
+    并给出两项实际概率。可反复修改上限试算，采用前不会留存任何记录。
+  </p>
+  <form method="post" action="{{ url_for('main.plan_trial', version_id=version.id) }}" class="plan-form">
+    <label>合格档整册缺页卷数 D₀（非负整数，≤ 底册卷数）
+      <input type="number" name="d0" step="1" min="0" max="{{ version.volume_count }}"
+             required value="{{ form.d0 if form else '' }}" placeholder="例如 5">
+    </label>
+    <label>不合格档整册缺页卷数 D₁（正整数，须 &gt; D₀）
+      <input type="number" name="d1" step="1" min="1" max="{{ version.volume_count }}"
+             required value="{{ form.d1 if form else '' }}" placeholder="例如 20">
+    </label>
+    <label>误拒概率上限 α（合格档抽到超过容许数的概率）
+      <input type="text" name="alpha_limit" required
+             value="{{ form.alpha_limit if form else '' }}" placeholder="例如 0.05 或 5%">
+    </label>
+    <label>误收概率上限 β（不合格档抽到不超过容许数的概率）
+      <input type="text" name="beta_limit" required
+             value="{{ form.beta_limit if form else '' }}" placeholder="例如 0.10 或 10%">
+    </label>
+    <button type="submit">试算</button>
+  </form>
+</section>
+
+{% if plan %}
+<section class="card">
+  <h2>试算结果</h2>
+  <table class="plan-result">
+    <tbody>
+      <tr><th>底册卷数 N</th><td>{{ plan.registry_size }}</td></tr>
+      <tr><th>合格档缺页卷数 D₀</th><td>{{ plan.d0 }}</td></tr>
+      <tr><th>不合格档缺页卷数 D₁</th><td>{{ plan.d1 }}</td></tr>
+      <tr><th>误拒概率上限 α</th><td>{{ plan.alpha_limit|pct }}</td></tr>
+      <tr><th>误收概率上限 β</th><td>{{ plan.beta_limit|pct }}</td></tr>
+      <tr class="highlight"><th>最小抽样名额 n</th><td><b>{{ plan.n }}</b> 卷</td></tr>
+      <tr class="highlight"><th>最大容许缺页卷数 c</th><td><b>{{ plan.c }}</b> 卷</td></tr>
+      <tr>
+        <th>合格档实际误拒概率 P(X &gt; c | D₀)</th>
+        <td>{{ plan.alpha_actual|pct }}
+          <span class="{{ 'ok' if plan.alpha_actual <= plan.alpha_limit else 'bad' }}">
+            （上限 {{ plan.alpha_limit|pct }}，达标）
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <th>不合格档实际误收概率 P(X ≤ c | D₁)</th>
+        <td>{{ plan.beta_actual|pct }}
+          <span class="{{ 'ok' if plan.beta_actual <= plan.beta_limit else 'bad' }}">
+            （上限 {{ plan.beta_limit|pct }}，达标）
+          </span>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <form method="post" action="{{ url_for('main.adopt_plan', version_id=version.id) }}" class="inline-form adopt-form">
+    <input type="hidden" name="d0" value="{{ plan.d0 }}">
+    <input type="hidden" name="d1" value="{{ plan.d1 }}">
+    <input type="hidden" name="alpha_limit" value="{{ plan.alpha_limit }}">
+    <input type="hidden" name="beta_limit" value="{{ plan.beta_limit }}">
+    <button type="submit">采用该方案并进入清单核验</button>
+  </form>
+  <p class="hint">采用后方案将快照留存且不可修改；后续再次试算只生成新方案，不影响已采用方案与历史核验记录。</p>
+</section>
+{% endif %}
+
+<p><a href="{{ url_for('main.version_detail', version_id=version.id) }}">← 返回第 {{ version.id }} 版底册</a></p>
+{% endblock %}

@@ -3,6 +3,18 @@
 {% block content %}
 <section class="card">
   <h2>核验结果（记录编号 #{{ verification_id }}）</h2>
+  {% if plan %}
+  <div class="result-block">
+    <h3>⓪ 当次采用的抽检方案 #{{ plan.id }}（留痕快照，后续试算不改变本记录）</h3>
+    <ul>
+      <li>底册：<b>第 {{ plan.version_id }} 版</b>（{{ plan.registry_size }} 卷）</li>
+      <li>名额 n = <b>{{ plan.sample_size }}</b>，最大容许缺页卷数 c = <b>{{ plan.accept_number }}</b></li>
+      <li>合格档 D₀={{ plan.d0 }}，不合格档 D₁={{ plan.d1 }}</li>
+      <li>概率上限：误拒 α ≤ {{ plan.alpha_limit|pct }}，误收 β ≤ {{ plan.beta_limit|pct }}</li>
+      <li>实际概率：误拒 {{ plan.alpha_actual|pct }}，误收 {{ plan.beta_actual|pct }}</li>
+    </ul>
+  </div>
+  {% endif %}
   <p class="hint">
     选定版：<b>第 {{ r.version_id }} 版</b> ｜ 种子：<b>{{ r.seed }}</b> ｜
     名额：<b>{{ r.quota }}</b> ｜ 上传文件：{{ filename }} ｜
@@ -98,7 +110,7 @@
   </div>
   {% endif %}
 
-  <p><a href="{{ url_for('main.verify') }}">再核验一次</a> ｜
+  <p><a href="{{ url_for('main.verify', plan_id=plan.id) if plan else url_for('main.verify') }}">再核验一次</a> ｜
      <a href="{{ url_for('main.index') }}">返回首页</a></p>
 </section>
 {% endblock %}

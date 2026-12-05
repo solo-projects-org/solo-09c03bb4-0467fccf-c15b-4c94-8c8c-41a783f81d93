@@ -182,5 +182,142 @@ class MatchingVersionsTests(unittest.TestCase):
         self.assertEqual(matches, [])
 
 
+class HypergeomTests(unittest.TestCase):
+    def test_pmf_matches_direct_combinatorics(self):
+        from math import comb
+        for n_pop, n, d in [(200, 30, 20), (50, 50, 10), (100, 1, 5),
+                            (30, 25, 20), (10, 3, 10)]:
+            pmf = sampling.hypergeom_pmf(n, d, n_pop)
+            direct = [
+                comb(d, k) * comb(n_pop - d, n - k) / comb(n_pop, n)
+                for k in range(n + 1)
+            ]
+            self.assertEqual(len(pmf), n + 1)
+            for a, b in zip(pmf, direct):
+                self.assertAlmostEqual(a, b, places=12)
+            self.assertAlmostEqual(sum(pmf), 1.0, places=12)
+
+    def test_pmf_support_truncation_and_degenerate_cases(self):
+        # 缺页数为 0：必然抽不到缺页卷。
+        pmf = sampling.hypergeom_pmf(5, 0, 10)
+        self.assertEqual(pmf[0], 1.0)
+        self.assertTrue(all(p == 0 for p in pmf[1:]))
+        # 全是缺页卷：必然抽 n 卷缺页。
+        pmf = sampling.hypergeom_pmf(10, 10, 10)
+        self.assertAlmostEqual(pmf[10], 1.0)
+        # 支撑区间被截断：N=10, D=3, n=8，X 最小为 1。
+        pmf = sampling.hypergeom_pmf(8, 3, 10)
+        self.assertEqual(pmf[0], 0.0)
+        self.assertAlmostEqual(sum(pmf), 1.0)
+
+    def test_cdf_boundaries_and_cumulative(self):
+        n_pop, n, d = 200, 30, 20
+        lo = max(0, n - (n_pop - d))
+        hi = min(n, d)
+        self.assertEqual(sampling.hypergeom_cdf(lo - 1, n, d, n_pop), 0.0)
+        self.assertEqual(sampling.hypergeom_cdf(hi, n, d, n_pop), 1.0)
+        pmf = sampling.hypergeom_pmf(n, d, n_pop)
+        self.assertAlmostEqual(
+            sampling.hypergeom_cdf(7, n, d, n_pop), sum(pmf[:8]), places=14
+        )
+
+    def test_risk_functions_are_complementary(self):
+        # 合格档误拒 = 1 - CDF；不合格档误收 = CDF。
+        self.assertAlmostEqual(
+            sampling.producer_risk(30, 3, 200, 5),
+            1 - sampling.hypergeom_cdf(3, 30, 5, 200), places=14,
+        )
+        self.assertAlmostEqual(
+            sampling.consumer_risk(30, 3, 200, 20),
+            sampling.hypergeom_cdf(3, 30, 20, 200), places=14,
+        )
+
+    def test_invalid_params_raise(self):
+        with self.assertRaises(ValueError):
+            sampling.hypergeom_pmf(11, 5, 10)   # n > N
+        with self.assertRaises(ValueError):
+            sampling.hypergeom_pmf(5, 11, 10)   # D > N
+        with self.assertRaises(ValueError):
+            sampling.hypergeom_cdf(0, -1, 5, 10)
+
+
+class FindMinPlanTests(unittest.TestCase):
+    def test_plan_meets_both_limits_and_is_minimal(self):
+        plan = sampling.find_min_plan(200, 5, 20, 0.05, 0.10)
+        self.assertLessEqual(plan.alpha_actual, 0.05)
+        self.assertLessEqual(plan.beta_actual, 0.10)
+
+        def feasible(nn, cc):
+            return (sampling.producer_risk(nn, cc, 200, 5) <= 0.05 + 1e-12
+                    and sampling.consumer_risk(nn, cc, 200, 20) <= 0.10 + 1e-12)
+
+        # 名额 n-1 下不存在任何可行容许数。
+        self.assertFalse(
+            any(feasible(plan.n - 1, cc) for cc in range(plan.n))
+        )
+        # 同一名额下更小的容许数不可行（c 最小）。
+        if plan.c > 0:
+            self.assertFalse(feasible(plan.n, plan.c - 1))
+        self.assertTrue(feasible(plan.n, plan.c))
+
+    def test_tighter_limits_need_no_smaller_sample(self):
+        loose = sampling.find_min_plan(200, 5, 20, 0.10, 0.20)
+        tight = sampling.find_min_plan(200, 5, 20, 0.05, 0.10)
+        self.assertLessEqual(loose.n, tight.n)
+
+    def test_zero_defect_quality_level(self):
+        plan = sampling.find_min_plan(100, 0, 10, 0.05, 0.10)
+        self.assertEqual(plan.alpha_actual, 0.0)
+        self.assertLessEqual(plan.beta_actual, 0.10)
+
+    def test_near_certainty_limits_fall_back_toward_full_inspection(self):
+        plan = sampling.find_min_plan(20, 1, 2, 1e-12, 1e-12)
+        self.assertEqual(plan.n, 20)
+        self.assertEqual(plan.c, 1)
+
+    def test_max_supported_size_runs(self):
+        plan = sampling.find_min_plan(sampling.MAX_REGISTRY_SIZE,
+                                      20, 200, 0.05, 0.10)
+        self.assertLessEqual(plan.alpha_actual, 0.05)
+        self.assertLessEqual(plan.beta_actual, 0.10)
+
+    def test_validation_errors(self):
+        cases = [
+            dict(registry_size=0, d0=1, d1=2, alpha_limit=.5, beta_limit=.5),
+            dict(registry_size=10, d0=2, d1=2, alpha_limit=.5, beta_limit=.5),
+            dict(registry_size=10, d0=3, d1=2, alpha_limit=.5, beta_limit=.5),
+            dict(registry_size=10, d0=1, d1=11, alpha_limit=.5, beta_limit=.5),
+            dict(registry_size=10, d0=1, d1=2, alpha_limit=0, beta_limit=.5),
+            dict(registry_size=10, d0=1, d1=2, alpha_limit=.5, beta_limit=1),
+        ]
+        for kw in cases:
+            with self.assertRaises(ValueError):
+                sampling.find_min_plan(**kw)
+        with self.assertRaises(ValueError):
+            sampling.find_min_plan(sampling.MAX_REGISTRY_SIZE + 1,
+                                   1, 2, .5, .5)
+
+
+class PlanInputParsingTests(unittest.TestCase):
+    def test_probability_variants(self):
+        self.assertEqual(sampling.parse_probability("0.05", "x"), 0.05)
+        self.assertEqual(sampling.parse_probability("5%", "x"), 0.05)
+        self.assertEqual(sampling.parse_probability(" 5 ", "x"), 0.05)
+        self.assertAlmostEqual(sampling.parse_probability("99.9%", "x"), 0.999)
+
+    def test_probability_rejects_bad_values(self):
+        for bad in ["", "abc", "0", "1", "-1", "120%", "nan"]:
+            with self.assertRaises(ValueError):
+                sampling.parse_probability(bad, "x")
+
+    def test_positive_int(self):
+        self.assertEqual(sampling.parse_positive_int(" 7 ", "x"), 7)
+        for bad in ["0", "-1", "abc", ""]:
+            with self.assertRaises(ValueError):
+                sampling.parse_positive_int(bad, "x")
+        with self.assertRaises(ValueError):
+            sampling.parse_positive_int("11", "x", upper=10)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

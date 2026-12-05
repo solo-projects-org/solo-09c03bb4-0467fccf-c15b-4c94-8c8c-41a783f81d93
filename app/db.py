@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS verifications (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at          TEXT    NOT NULL DEFAULT (datetime('now')),
     selected_version_id INTEGER,
+    plan_id             INTEGER REFERENCES sampling_plans(id),
     seed                INTEGER NOT NULL,
     quota               INTEGER NOT NULL,
     source_filename     TEXT    NOT NULL,
@@ -43,6 +44,25 @@ CREATE TABLE IF NOT EXISTS verifications (
     matching_versions_json TEXT NOT NULL,
     result_json         TEXT    NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sampling_plans (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    status          TEXT    NOT NULL DEFAULT 'adopted',
+    version_id      INTEGER NOT NULL REFERENCES registry_versions(id),
+    registry_size   INTEGER NOT NULL,
+    d0              INTEGER NOT NULL,
+    d1              INTEGER NOT NULL,
+    alpha_limit     REAL    NOT NULL,
+    beta_limit      REAL    NOT NULL,
+    sample_size     INTEGER NOT NULL,
+    accept_number   INTEGER NOT NULL,
+    alpha_actual    REAL    NOT NULL,
+    beta_actual     REAL    NOT NULL,
+    plan_json       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sampling_plans_version
+    ON sampling_plans(version_id);
 """
 
 
@@ -57,6 +77,19 @@ def get_db(db_path: str) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """对旧库做增量迁移：建表语句只对新库生效，老库缺列时手动补齐。"""
+    cols = {
+        r["name"] for r in conn.execute("PRAGMA table_info(verifications)")
+    }
+    if "plan_id" not in cols:
+        conn.execute(
+            "ALTER TABLE verifications ADD COLUMN plan_id INTEGER "
+            "REFERENCES sampling_plans(id)"
+        )
 
 
 def content_hash(volumes: Iterable[str]) -> str:
@@ -135,17 +168,19 @@ def insert_version(conn: sqlite3.Connection, volumes: list[str],
 def insert_verification(conn: sqlite3.Connection, *, selected_version_id,
                         seed, quota, filename, uploaded_count, passed,
                         duplicates, missing, extra, order_ok,
-                        matching_versions, result_dict) -> int:
+                        matching_versions, result_dict,
+                        plan_id=None) -> int:
     import json
     conn.execute("BEGIN IMMEDIATE")
     try:
         cur = conn.execute(
-            "INSERT INTO verifications (selected_version_id, seed, quota, "
-            "source_filename, uploaded_count, passed, duplicates_json, "
+            "INSERT INTO verifications (selected_version_id, plan_id, seed, "
+            "quota, source_filename, uploaded_count, passed, duplicates_json, "
             "missing_json, extra_json, order_ok, matching_versions_json, "
-            "result_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "result_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                selected_version_id, seed, quota, filename, uploaded_count,
+                selected_version_id, plan_id, seed, quota, filename,
+                uploaded_count,
                 1 if passed else 0,
                 json.dumps(duplicates, ensure_ascii=False),
                 json.dumps(missing, ensure_ascii=False),
@@ -161,6 +196,61 @@ def insert_verification(conn: sqlite3.Connection, *, selected_version_id,
         conn.execute("ROLLBACK")
         raise
     return verification_id
+
+
+def insert_plan(conn: sqlite3.Connection, *, version_id: int,
+                plan_dict: dict) -> int:
+    """采用一个试算方案：把方案输入与结果整体快照留存。
+
+    方案一经采用即不可变；后续试算只生成新方案，绝不修改或删除旧方案，
+    因此历史核验记录引用的方案始终可查。
+    """
+    import json
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        cur = conn.execute(
+            "INSERT INTO sampling_plans (status, version_id, registry_size, "
+            "d0, d1, alpha_limit, beta_limit, sample_size, accept_number, "
+            "alpha_actual, beta_actual, plan_json) "
+            "VALUES ('adopted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                version_id,
+                plan_dict["registry_size"],
+                plan_dict["d0"],
+                plan_dict["d1"],
+                plan_dict["alpha_limit"],
+                plan_dict["beta_limit"],
+                plan_dict["n"],
+                plan_dict["c"],
+                plan_dict["alpha_actual"],
+                plan_dict["beta_actual"],
+                json.dumps(plan_dict, ensure_ascii=False),
+            ),
+        )
+        plan_id = int(cur.lastrowid)
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    return plan_id
+
+
+def get_plan(conn: sqlite3.Connection, plan_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM sampling_plans WHERE id = ?", (plan_id,)
+    ).fetchone()
+
+
+def list_plans(conn: sqlite3.Connection,
+               version_id: int | None = None) -> list[sqlite3.Row]:
+    if version_id is None:
+        return conn.execute(
+            "SELECT * FROM sampling_plans ORDER BY id DESC LIMIT 100"
+        ).fetchall()
+    return conn.execute(
+        "SELECT * FROM sampling_plans WHERE version_id = ? ORDER BY id DESC",
+        (version_id,),
+    ).fetchall()
 
 
 def list_verifications(conn: sqlite3.Connection) -> list[sqlite3.Row]:

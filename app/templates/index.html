@@ -22,7 +22,7 @@
         <td>{{ v.volume_count }}</td>
         <td>{{ v.source_filename }}</td>
         <td class="mono">{{ v.content_sha256[:16] }}…</td>
-        <td><a href="{{ url_for('main.version_detail', version_id=v.id) }}">查看卷号</a></td>
+        <td><a href="{{ url_for('main.version_detail', version_id=v.id) }}">查看卷号 / 方案试算</a></td>
       </tr>
     {% endfor %}
     </tbody>
@@ -33,15 +33,51 @@
 </section>
 
 <section class="card">
+  <h2>已采用抽检方案（最多 100 条）</h2>
+  {% if plans %}
+  <table>
+    <thead>
+      <tr>
+        <th>方案#</th><th>采用时间（UTC）</th><th>底册版</th><th>D₀</th><th>D₁</th>
+        <th>α 上限</th><th>β 上限</th><th>名额 n</th><th>容许 c</th>
+        <th>实际误拒</th><th>实际误收</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for p in plans %}
+      <tr>
+        <td>#{{ p.id }}</td>
+        <td>{{ p.created_at }}</td>
+        <td>第 {{ p.version_id }} 版</td>
+        <td>{{ p.d0 }}</td>
+        <td>{{ p.d1 }}</td>
+        <td>{{ p.alpha_limit|pct }}</td>
+        <td>{{ p.beta_limit|pct }}</td>
+        <td><b>{{ p.sample_size }}</b></td>
+        <td><b>{{ p.accept_number }}</b></td>
+        <td>{{ p.alpha_actual|pct }}</td>
+        <td>{{ p.beta_actual|pct }}</td>
+        <td><a href="{{ url_for('main.verify', plan_id=p.id) }}">按此方案核验</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="hint">尚无已采用方案。请进入具体底册版本页进行试算并采用。</p>
+  {% endif %}
+</section>
+
+<section class="card">
   <h2>最近核验记录（最多 100 条）</h2>
   {% if verifications %}
   <table>
-    <thead><tr><th>#</th><th>时间（UTC）</th><th>选定版</th><th>种子</th><th>名额</th><th>上传条数</th><th>结论</th><th>顺序</th></tr></thead>
+    <thead><tr><th>#</th><th>时间（UTC）</th><th>方案#</th><th>选定版</th><th>种子</th><th>名额</th><th>上传条数</th><th>结论</th><th>顺序</th></tr></thead>
     <tbody>
     {% for v in verifications %}
       <tr>
         <td>{{ v.id }}</td>
         <td>{{ v.created_at }}</td>
+        <td>{% if v.plan_id %}#{{ v.plan_id }}{% else %}<span class="hint">—</span>{% endif %}</td>
         <td>第 {{ v.selected_version_id }} 版</td>
         <td>{{ v.seed }}</td>
         <td>{{ v.quota }}</td>
